@@ -1,0 +1,44 @@
+# FiveM Server
+cache/
+server.log
+server.cfg.bak
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+logs/
+
+# Database
+*.sql.bak
+*.db
+*.sqlite
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Node modules (if any)
+node_modules/
+package-lock.json
+
+# Build artifacts
+dist/
+build/
+
+# Sensitive data
+config.lua
+secrets.lua
+*.key
+*.pem
