@@ -1,0 +1,30 @@
+# Git attributes for NoPixel-3.0-Dump
+
+# Auto-detect text files and perform LF normalization
+* text=auto
+
+# Lua files
+*.lua text eol=lf
+
+# JSON files
+*.json text eol=lf
+
+# YAML files
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Markdown
+*.md text eol=lf
+
+# Scripts
+*.sh text eol=lf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ogg binary
+*.mp3 binary
+*.wav binary
+*.dll binary
+*.so binary
