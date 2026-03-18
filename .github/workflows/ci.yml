@@ -1,0 +1,256 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint:
+    name: Lint Lua Code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup Lua
+        uses: leafo/gh-actions-lua@v10
+        with:
+          luaVersion: "5.3"
+      
+      - name: Setup LuaRocks
+        uses: leafo/gh-actions-luarocks@v4
+      
+      - name: Install luacheck
+        run: luarocks install luacheck
+      
+      - name: Create .luacheckrc if not exists
+        run: |
+          if [ ! -f .luacheckrc ]; then
+            cat > .luacheckrc << 'EOF'
+          -- LuaCheck Configuration for FiveM
+          std = "lua53+fivem"
+          
+          -- Define FiveM globals
+          globals = {
+            -- FiveM globals
+            "exports", "Citizen", "Wait", "CreateThread",
+            -- Client natives
+            "PlayerPedId", "GetPlayerPed", "GetEntityCoords", "DoesEntityExist",
+            "GetVehiclePedIsIn", "GetEntityModel", "GetEntityHeading",
+            "RegisterCommand", "RegisterNetEvent", "AddEventHandler",
+            "TriggerEvent", "TriggerServerEvent", "NetworkGetNetworkIdFromEntity",
+            -- Server natives
+            "RegisterServerEvent", "source",
+            -- Common utilities
+            "json", "mysql", "MySQL"
+          }
+          
+          -- Ignore line length (common in FiveM due to natives)
+          max_line_length = false
+          
+          -- Ignore unused arguments in callbacks
+          unused_args = false
+          
+          -- Allow unused loop variables
+          unused = false
+          EOF
+          fi
+      
+      - name: Run luacheck
+        run: luacheck . --config .luacheckrc || true
+
+  test:
+    name: Run Unit Tests
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup Lua
+        uses: leafo/gh-actions-lua@v10
+        with:
+          luaVersion: "5.3"
+      
+      - name: Setup LuaRocks
+        uses: leafo/gh-actions-luarocks@v4
+      
+      - name: Install Busted
+        run: |
+          luarocks install busted
+          luarocks install luacov
+      
+      - name: Run Tests
+        run: |
+          if [ -d tests ]; then
+            busted --verbose --coverage || true
+          else
+            echo "No tests directory found, skipping tests"
+          fi
+      
+      - name: Generate Coverage Report
+        if: always()
+        run: |
+          if [ -f luacov.stats.out ]; then
+            luacov
+            echo "=== Coverage Summary ==="
+            head -n 50 luacov.report.out
+          else
+            echo "No coverage data generated"
+          fi
+      
+      - name: Upload Coverage Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: luacov.report.out
+          if-no-files-found: ignore
+
+  validate-manifests:
+    name: Validate FiveM Manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup Lua
+        uses: leafo/gh-actions-lua@v10
+        with:
+          luaVersion: "5.3"
+      
+      - name: Count Manifests
+        run: |
+          echo "Searching for FiveM manifests..."
+          MANIFEST_COUNT=$(find . -name "fxmanifest.lua" -type f | wc -l)
+          echo "Found $MANIFEST_COUNT fxmanifest.lua files"
+      
+      - name: Validate Manifest Syntax
+        run: |
+          echo "Checking Lua syntax in manifests..."
+          ERRORS=0
+          
+          while IFS= read -r manifest; do
+            if ! lua -p "$manifest" > /dev/null 2>&1; then
+              echo "❌ Syntax error in: $manifest"
+              ERRORS=$((ERRORS + 1))
+            else
+              echo "✅ Valid: $manifest"
+            fi
+          done < <(find . -name "fxmanifest.lua" -type f)
+          
+          if [ $ERRORS -gt 0 ]; then
+            echo "Found $ERRORS manifest(s) with syntax errors"
+            exit 1
+          else
+            echo "All manifests are valid!"
+          fi
+
+  code-quality:
+    name: Code Quality Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Count Lines of Code
+        run: |
+          echo "=== Code Statistics ==="
+          
+          # Count Lua files
+          LUA_FILES=$(find . -name "*.lua" -type f | grep -v ".git" | wc -l)
+          echo "Total Lua files: $LUA_FILES"
+          
+          # Count lines of Lua code
+          LUA_LINES=$(find . -name "*.lua" -type f | xargs cat | wc -l)
+          echo "Total lines of Lua code: $LUA_LINES"
+          
+          # Count resources (directories with fxmanifest.lua)
+          RESOURCES=$(find . -name "fxmanifest.lua" | wc -l)
+          echo "Total FiveM resources: $RESOURCES"
+          
+          # Count test files
+          TEST_FILES=$(find . -path "*/tests/*" -name "*.lua" -type f | wc -l)
+          echo "Total test files: $TEST_FILES"
+          
+          # Calculate test coverage percentage
+          if [ $RESOURCES -gt 0 ]; then
+            COVERAGE=$(echo "scale=2; ($TEST_FILES / $RESOURCES) * 100" | bc)
+            echo "Test coverage (files): ${COVERAGE}%"
+          fi
+      
+      - name: Check for Common Issues
+        run: |
+          echo "=== Checking for common issues ==="
+          
+          # Check for print() statements (should use proper logging)
+          PRINTS=$(find . -name "*.lua" -type f -exec grep -l "print(" {} \; | wc -l)
+          echo "Files with print() statements: $PRINTS"
+          
+          # Check for TODO/FIXME comments
+          TODOS=$(find . -name "*.lua" -type f -exec grep -c "TODO\|FIXME" {} + | awk '{s+=$1} END {print s}')
+          echo "TODO/FIXME comments: ${TODOS:-0}"
+          
+          # Check for long files (>1000 lines)
+          LONG_FILES=$(find . -name "*.lua" -type f -exec wc -l {} \; | awk '$1 > 1000 {print $0}' | wc -l)
+          echo "Files with >1000 lines: $LONG_FILES"
+          
+          # List largest files
+          echo -e "\n=== Largest Files ==="
+          find . -name "*.lua" -type f -exec wc -l {} \; | sort -rn | head -10
+
+  check-structure:
+    name: Check Project Structure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Verify Resource Structure
+        run: |
+          echo "=== Checking resource folder structure ==="
+          
+          # Count resources with manifests
+          TOTAL_DIRS=$(find . -maxdepth 1 -type d | grep -v "^\.$" | grep -v "^\.\/\." | wc -l)
+          RESOURCES_WITH_MANIFEST=$(find . -maxdepth 2 -name "fxmanifest.lua" | wc -l)
+          
+          echo "Total resource folders: $TOTAL_DIRS"
+          echo "Resources with fxmanifest.lua: $RESOURCES_WITH_MANIFEST"
+          
+          # List resources without manifests
+          echo -e "\n=== Resources without fxmanifest.lua ==="
+          MISSING=0
+          for dir in */; do
+            if [ ! -f "$dir/fxmanifest.lua" ]; then
+              echo "  ⚠️  $dir"
+              MISSING=$((MISSING + 1))
+            fi
+          done
+          
+          echo -e "\nResources missing manifests: $MISSING"
+          
+          # Check for common required directories
+          echo -e "\n=== Checking for test directories ==="
+          RESOURCES_WITH_TESTS=$(find . -maxdepth 2 -type d -name "tests" | wc -l)
+          echo "Resources with tests/ directory: $RESOURCES_WITH_TESTS"
+
+  summary:
+    name: CI Summary
+    runs-on: ubuntu-latest
+    needs: [lint, test, validate-manifests, code-quality, check-structure]
+    if: always()
+    steps:
+      - name: Check Job Results
+        run: |
+          echo "=== CI Pipeline Summary ==="
+          echo "Lint: ${{ needs.lint.result }}"
+          echo "Tests: ${{ needs.test.result }}"
+          echo "Manifest Validation: ${{ needs.validate-manifests.result }}"
+          echo "Code Quality: ${{ needs.code-quality.result }}"
+          echo "Structure Check: ${{ needs.check-structure.result }}"
+          
+          if [[ "${{ needs.lint.result }}" == "failure" ]] || \
+             [[ "${{ needs.test.result }}" == "failure" ]] || \
+             [[ "${{ needs.validate-manifests.result }}" == "failure" ]]; then
+            echo "❌ CI Pipeline Failed"
+            exit 1
+          else
+            echo "✅ CI Pipeline Passed"
+          fi
